@@ -25,23 +25,27 @@ let filteredChannels = [];
 let hls = null;
 let showFavoritesOnly = false;
 let favorites = JSON.parse(localStorage.getItem('tvFavorites')) || [];
+let currentChannelName = null; // Tracking sa kasalukuyang channel para sa favorites
 
-// 🔑 Auto-play the first channel when the site opens
 const AUTOPLAY_ON_OPEN = true;
-
-const CORS_PROXY = 'https://corsproxy.io/?'; 
+const CORS_PROXY = 'https://corsproxy.io/?';
 
 function setStatus(msg, isError = false) {
     statusEl.textContent = msg;
     statusEl.style.color = isError ? '#ef4444' : '#8b949e';
 }
 
-// === Stop Stream Function ===
+// === Stop Stream ===
 function stopStream() {
     if (hls) { hls.destroy(); hls = null; }
     video.pause();
     video.removeAttribute('src');
     video.load();
+}
+
+// === Save Favorites ===
+function saveFavorites() {
+    localStorage.setItem('tvFavorites', JSON.stringify(favorites));
 }
 
 // === Load Playlist ===
@@ -78,12 +82,12 @@ async function loadPlaylist(sourceKey) {
         applyFilters();
         setStatus(`Loaded ${channels.length} channels from ${playlistInfo.name}.`);
 
-        // ✅ AUTO-PLAY FIRST CHANNEL ON OPEN (PH only, once)
+        // AUTO-PLAY FIRST CHANNEL ON OPEN (PH only)
         if (AUTOPLAY_ON_OPEN && sourceKey === 'ph' && filteredChannels.length > 0) {
             channelSelect.value = '0';
             const first = filteredChannels[0];
             updateFavIcon(first.name);
-            playStream(first.url, first.name, true); // true = start muted
+            playStream(first.url, first.name, true);
         }
     } catch (error) {
         setStatus('❌ Error loading playlist: ' + error.message, true);
@@ -113,11 +117,18 @@ function populateDropdown() {
         option.textContent = ch.name;
         channelSelect.appendChild(option);
     });
+
+    // Kung naa tay currently playing, i-set ang dropdown sa iyang index
+    if (currentChannelName) {
+        const idx = filteredChannels.findIndex(ch => ch.name === currentChannelName);
+        if (idx !== -1) channelSelect.value = idx;
+    }
 }
 
 // === Play Stream ===
 function playStream(originalUrl, name, autoMuted = false) {
     stopStream();
+    currentChannelName = name;
     setStatus(`⏳ Loading ${name}...`);
 
     let finalUrl = originalUrl;
@@ -125,7 +136,6 @@ function playStream(originalUrl, name, autoMuted = false) {
         finalUrl = CORS_PROXY + encodeURIComponent(originalUrl);
     }
 
-    // If autoplaying on page open, start muted to bypass browser autoplay block
     if (autoMuted) {
         video.muted = true;
     }
@@ -168,7 +178,7 @@ function playStream(originalUrl, name, autoMuted = false) {
     }
 }
 
-// === Unmute helper (tap video to unmute after autoplay) ===
+// === Unmute helper ===
 video.addEventListener('click', () => {
     if (video.muted) {
         video.muted = false;
@@ -176,8 +186,9 @@ video.addEventListener('click', () => {
     }
 });
 
-// === Favorites ===
+// === Favorites UI ===
 function updateFavIcon(channelName) {
+    if (!channelName) return;
     if (favorites.includes(channelName)) {
         addFavBtn.textContent = '★';
         addFavBtn.classList.add('active');
@@ -189,15 +200,32 @@ function updateFavIcon(channelName) {
 
 addFavBtn.addEventListener('click', () => {
     const index = channelSelect.value;
-    if (index === '') return;
-    const chName = filteredChannels[index].name;
+    let chName = null;
+
+    if (index !== '' && filteredChannels[index]) {
+        chName = filteredChannels[index].name;
+    } else if (currentChannelName) {
+        chName = currentChannelName;
+    }
+
+    if (!chName) {
+        setStatus('⚠️ Select a channel first before saving to favorites.', true);
+        return;
+    }
+
     if (favorites.includes(chName)) {
         favorites = favorites.filter(f => f !== chName);
+        setStatus(`☆ Removed from favorites: ${chName}`);
     } else {
         favorites.push(chName);
+        setStatus(`★ Added to favorites: ${chName}`);
     }
-    localStorage.setItem('tvFavorites', JSON.stringify(favorites));
+
+    saveFavorites();
     updateFavIcon(chName);
+
+    // Kung naka-Favorites Only mode, i-refresh ang listahan dayon
+    if (showFavoritesOnly) applyFilters();
 });
 
 // === EVENTS ===
@@ -207,16 +235,25 @@ favToggleBtn.addEventListener('click', () => {
     showFavoritesOnly = !showFavoritesOnly;
     favToggleBtn.classList.toggle('active');
     applyFilters();
+    if (showFavoritesOnly) {
+        setStatus(`⭐ Showing ${filteredChannels.length} favorite channel(s).`);
+    } else {
+        setStatus(`Showing all ${filteredChannels.length} channels.`);
+    }
 });
 
 playBtn.addEventListener('click', () => {
     const index = channelSelect.value;
-    if (index === '') { setStatus('Please select a channel first.', true); return; }
+    if (index === '') {
+        setStatus('Please select a channel first.', true);
+        return;
+    }
     playStream(filteredChannels[index].url, filteredChannels[index].name);
 });
 
 stopBtn.addEventListener('click', () => {
     stopStream();
+    currentChannelName = null;
     setStatus('⏹ Stopped.');
 });
 
@@ -228,10 +265,12 @@ channelSelect.addEventListener('change', () => {
     }
 });
 
-// Pina-importante: Ang Event Listener sa Source Selector
 sourceSelect.addEventListener('change', (e) => {
     console.log("Source changed to:", e.target.value);
     stopStream();
+    currentChannelName = null;
+    showFavoritesOnly = false;
+    favToggleBtn.classList.remove('active');
     loadPlaylist(e.target.value);
 });
 
