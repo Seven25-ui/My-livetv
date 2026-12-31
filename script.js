@@ -26,6 +26,9 @@ let hls = null;
 let showFavoritesOnly = false;
 let favorites = JSON.parse(localStorage.getItem('tvFavorites')) || [];
 
+// 🔑 Auto-play the first channel when the site opens
+const AUTOPLAY_ON_OPEN = true;
+
 const CORS_PROXY = 'https://corsproxy.io/?'; 
 
 function setStatus(msg, isError = false) {
@@ -74,6 +77,14 @@ async function loadPlaylist(sourceKey) {
 
         applyFilters();
         setStatus(`Loaded ${channels.length} channels from ${playlistInfo.name}.`);
+
+        // ✅ AUTO-PLAY FIRST CHANNEL ON OPEN (PH only, once)
+        if (AUTOPLAY_ON_OPEN && sourceKey === 'ph' && filteredChannels.length > 0) {
+            channelSelect.value = '0';
+            const first = filteredChannels[0];
+            updateFavIcon(first.name);
+            playStream(first.url, first.name, true); // true = start muted
+        }
     } catch (error) {
         setStatus('❌ Error loading playlist: ' + error.message, true);
         console.error(error);
@@ -105,13 +116,18 @@ function populateDropdown() {
 }
 
 // === Play Stream ===
-function playStream(originalUrl, name) {
-    stopStream(); // Tawgon ang stopStream function
+function playStream(originalUrl, name, autoMuted = false) {
+    stopStream();
     setStatus(`⏳ Loading ${name}...`);
 
     let finalUrl = originalUrl;
     if (window.location.protocol === 'https:' && originalUrl.startsWith('http:')) {
         finalUrl = CORS_PROXY + encodeURIComponent(originalUrl);
+    }
+
+    // If autoplaying on page open, start muted to bypass browser autoplay block
+    if (autoMuted) {
+        video.muted = true;
     }
 
     if (Hls.isSupported()) {
@@ -121,7 +137,7 @@ function playStream(originalUrl, name) {
 
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
             video.play().then(() => {
-                setStatus(`▶ Now Playing: ${name}`);
+                setStatus(`▶ Now Playing: ${name}${autoMuted ? ' (muted — tap 🔊 to unmute)' : ''}`);
                 updateFavIcon(name);
             }).catch(() => {
                 setStatus(`▶ Ready: ${name}. Click play on the video.`);
@@ -146,11 +162,19 @@ function playStream(originalUrl, name) {
         video.src = finalUrl;
         video.addEventListener('loadedmetadata', () => {
             video.play();
-            setStatus(`▶ Now Playing: ${name}`);
+            setStatus(`▶ Now Playing: ${name}${autoMuted ? ' (muted — tap 🔊 to unmute)' : ''}`);
             updateFavIcon(name);
         }, { once: true });
     }
 }
+
+// === Unmute helper (tap video to unmute after autoplay) ===
+video.addEventListener('click', () => {
+    if (video.muted) {
+        video.muted = false;
+        setStatus('🔊 Unmuted.');
+    }
+});
 
 // === Favorites ===
 function updateFavIcon(channelName) {
@@ -206,7 +230,7 @@ channelSelect.addEventListener('change', () => {
 
 // Pina-importante: Ang Event Listener sa Source Selector
 sourceSelect.addEventListener('change', (e) => {
-    console.log("Source changed to:", e.target.value); // Log para makita nimo sa Console
+    console.log("Source changed to:", e.target.value);
     stopStream();
     loadPlaylist(e.target.value);
 });
